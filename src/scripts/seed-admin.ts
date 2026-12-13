@@ -4,13 +4,13 @@ import { ensureInitialAdmin } from '../services/initial-admin.service';
 async function seedInitialAdmin(): Promise<void> {
   try {
     await connectDatabase();
-    await ensureInitialAdmin(true);
+    await ensureInitialAdmin({ requireConfiguration: true, syncExisting: true });
   } finally {
     await disconnectDatabase();
   }
 }
 
 seedInitialAdmin().catch((error: unknown) => {
-  console.error('[Admin Seed Error]', error);
+  console.error('[Admin Seed Error]', error instanceof Error ? error.message : error);
   process.exitCode = 1;
 });

@@ -6,6 +6,10 @@ interface TableColumnRow {
   column_name: string;
 }
 
+interface TableExistsRow {
+  table_name: string;
+}
+
 interface CountRow {
   count: string | number;
 }
@@ -37,11 +41,29 @@ async function columnExists(tableName: string, columnName: string): Promise<bool
 }
 
 async function tableExists(tableName: string): Promise<boolean> {
-  const qi = sequelize.getQueryInterface();
-  const tables = await qi.showAllTables();
-  return tables
-    .map((t) => (typeof t === 'string' ? t : (t as { tableName?: string }).tableName || ''))
-    .includes(tableName);
+  if (env.DB_DIALECT === 'postgres') {
+    const rows = await sequelize.query<TableExistsRow>(
+      `SELECT table_name
+       FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = :tableName`,
+      {
+        replacements: { tableName },
+        type: QueryTypes.SELECT,
+      }
+    );
+    return rows.length > 0;
+  }
+
+  const rows = await sequelize.query<TableExistsRow>(
+    `SELECT TABLE_NAME AS table_name
+     FROM information_schema.TABLES
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tableName`,
+    {
+      replacements: { tableName },
+      type: QueryTypes.SELECT,
+    }
+  );
+  return rows.length > 0;
 }
 
 async function ensurePostgresEnumValue(): Promise<void> {
@@ -61,21 +83,64 @@ async function ensurePostgresEnumValue(): Promise<void> {
   }
 }
 
-async function addSalonIdColumnIfMissing(tableName: string): Promise<void> {
+async function addSalonIdColumnIfMissing(
+  tableName: string,
+  withForeignKey: boolean = true
+): Promise<void> {
   if (!(await tableExists(tableName))) return;
-  if (await columnExists(tableName, 'salon_id')) return;
+
+  if (!(await columnExists(tableName, 'salon_id'))) {
+    if (env.DB_DIALECT === 'postgres') {
+      const fkClause = withForeignKey
+        ? `REFERENCES "salons"("id") ON UPDATE CASCADE ON DELETE SET NULL`
+        : '';
+      await sequelize.query(
+        `ALTER TABLE "${tableName}" ADD COLUMN IF NOT EXISTS "salon_id" INTEGER ${fkClause}`
+      );
+    } else {
+      await sequelize.query(
+        `ALTER TABLE \`${tableName}\` ADD COLUMN \`salon_id\` INT NULL`
+      );
+    }
+  }
 
   if (env.DB_DIALECT === 'postgres') {
     await sequelize.query(
-      `ALTER TABLE "${tableName}" ADD COLUMN IF NOT EXISTS "salon_id" INTEGER REFERENCES "salons"("id") ON UPDATE CASCADE ON DELETE SET NULL`
-    );
-    await sequelize.query(
       `CREATE INDEX IF NOT EXISTS "idx_${tableName}_salon_id" ON "${tableName}" ("salon_id")`
     );
-  } else {
-    await sequelize.query(
-      `ALTER TABLE \`${tableName}\` ADD COLUMN \`salon_id\` INT NULL`
-    );
+  }
+}
+
+async function ensureCompositeIndexes(): Promise<void> {
+  if (env.DB_DIALECT !== 'postgres') return;
+
+  const indexStatements: Array<{ table: string; sql: string }> = [
+    {
+      table: 'staffs',
+      sql: `CREATE INDEX IF NOT EXISTS "idx_staff_salon_active" ON "staffs" ("salon_id", "is_active")`,
+    },
+    {
+      table: 'services',
+      sql: `CREATE INDEX IF NOT EXISTS "idx_services_salon_active" ON "services" ("salon_id", "is_active")`,
+    },
+    {
+      table: 'bookings',
+      sql: `CREATE INDEX IF NOT EXISTS "idx_bookings_salon_date_status" ON "bookings" ("salon_id", "booking_date", "status")`,
+    },
+    {
+      table: 'wishlists',
+      sql: `CREATE INDEX IF NOT EXISTS "idx_wishlists_customer_salon" ON "wishlists" ("customer_id", "salon_id")`,
+    },
+    {
+      table: 'refresh_tokens',
+      sql: `CREATE INDEX IF NOT EXISTS "idx_refresh_tokens_salon_id" ON "refresh_tokens" ("salon_id")`,
+    },
+  ];
+
+  for (const item of indexStatements) {
+    if (await tableExists(item.table)) {
+      await sequelize.query(item.sql);
+    }
   }
 }
 
@@ -132,19 +197,13 @@ export async function runMultiSalonMigration(): Promise<void> {
   await Salon.sync({ alter: false });
 
   // 3. Add nullable salon_id column safely to any pre-existing tables
-  const tablesToExtend = [
-    'admins',
-    'customers',
-    'staffs',
-    'services',
-    'bookings',
-    'wishlists',
-    'refresh_tokens',
-  ];
-
-  for (const tableName of tablesToExtend) {
-    await addSalonIdColumnIfMissing(tableName);
-  }
+  await addSalonIdColumnIfMissing('admins', true);
+  await addSalonIdColumnIfMissing('customers', true);
+  await addSalonIdColumnIfMissing('staffs', true);
+  await addSalonIdColumnIfMissing('services', true);
+  await addSalonIdColumnIfMissing('bookings', true);
+  await addSalonIdColumnIfMissing('wishlists', true);
+  await addSalonIdColumnIfMissing('refresh_tokens', false);
 
   // 4. Backfill any legacy single-salon records so existing data remains intact
   if (env.DB_DIALECT === 'postgres') {
@@ -205,5 +264,8 @@ export async function runMultiSalonMigration(): Promise<void> {
         }
       }
     }
+
+    // 6. Ensure composite multi-tenant indexes exist on pre-existing tables
+    await ensureCompositeIndexes();
   }
 }

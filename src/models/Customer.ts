@@ -64,9 +64,9 @@ export class Customer
    * Compares a candidate plain-text password with this customer's hashed password.
    */
   public async comparePassword(candidatePassword: string): Promise<boolean> {
-    if (this.password && !this.password.startsWith('$2')) {
-      // Stored as plain text (e.g. manual database insert)
-      return candidatePassword === this.password;
+    if (!this.password) return false;
+    if (!PasswordUtil.isBcryptHash(this.password)) {
+      return PasswordUtil.safePlaintextCompare(candidatePassword, this.password);
     }
     return PasswordUtil.compare(candidatePassword, this.password);
   }
@@ -190,13 +190,17 @@ Customer.init(
     hooks: {
       // Automatically hash password before inserting a new customer
       beforeCreate: async (customer: Customer) => {
-        if (customer.password) {
+        if (customer.password && !PasswordUtil.isBcryptHash(customer.password)) {
           customer.password = await PasswordUtil.hash(customer.password);
         }
       },
       // Automatically hash password before updating if changed
       beforeUpdate: async (customer: Customer) => {
-        if (customer.changed('password') && customer.password) {
+        if (
+          customer.changed('password') &&
+          customer.password &&
+          !PasswordUtil.isBcryptHash(customer.password)
+        ) {
           customer.password = await PasswordUtil.hash(customer.password);
         }
       },

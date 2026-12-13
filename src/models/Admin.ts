@@ -41,11 +41,12 @@ export class Admin
   declare readonly updated_at: Date;
 
   /**
-   * Compare candidate plain-text password with stored hash
+   * Compare candidate plain-text password with stored hash (supports legacy plaintext migration).
    */
   public async comparePassword(candidatePassword: string): Promise<boolean> {
-    if (this.password && !this.password.startsWith('$2')) {
-      return candidatePassword === this.password;
+    if (!this.password) return false;
+    if (!PasswordUtil.isBcryptHash(this.password)) {
+      return PasswordUtil.safePlaintextCompare(candidatePassword, this.password);
     }
     return PasswordUtil.compare(candidatePassword, this.password);
   }
@@ -157,12 +158,16 @@ Admin.init(
     ],
     hooks: {
       beforeCreate: async (admin: Admin) => {
-        if (admin.password) {
+        if (admin.password && !PasswordUtil.isBcryptHash(admin.password)) {
           admin.password = await PasswordUtil.hash(admin.password);
         }
       },
       beforeUpdate: async (admin: Admin) => {
-        if (admin.changed('password') && admin.password) {
+        if (
+          admin.changed('password') &&
+          admin.password &&
+          !PasswordUtil.isBcryptHash(admin.password)
+        ) {
           admin.password = await PasswordUtil.hash(admin.password);
         }
       },

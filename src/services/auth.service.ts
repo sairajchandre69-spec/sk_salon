@@ -1,3 +1,4 @@
+import sequelize from '../config/database';
 import { Customer, RefreshToken, Salon } from '../models';
 import {
   ConflictError,
@@ -5,6 +6,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../utils/errors';
+import { PasswordUtil } from '../utils/password';
 import { TokenUtil } from '../utils/token';
 
 export interface RegisterCustomerInput {
@@ -105,6 +107,11 @@ export class AuthService {
       throw new UnauthorizedError('Invalid email or password');
     }
 
+    if (!PasswordUtil.isBcryptHash(customer.password)) {
+      customer.password = input.password;
+      await customer.save();
+    }
+
     const accessToken = TokenUtil.generateAccessToken({
       id: customer.id,
       email: customer.email,
@@ -137,47 +144,54 @@ export class AuthService {
       throw new UnauthorizedError('Refresh token is required');
     }
 
-    const storedToken = await RefreshToken.findOne({
-      where: {
-        token: tokenString,
-        user_type: 'customer',
-        is_revoked: false,
-      },
+    return sequelize.transaction(async (t) => {
+      const storedToken = await RefreshToken.findOne({
+        where: {
+          token: tokenString,
+          user_type: 'customer',
+          is_revoked: false,
+        },
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+
+      if (!storedToken || !storedToken.isValid()) {
+        throw new UnauthorizedError('Refresh token is invalid, expired, or revoked');
+      }
+
+      const customer = await Customer.findByPk(storedToken.user_id, { transaction: t });
+      if (!customer || !customer.is_active) {
+        throw new UnauthorizedError('Customer account is no longer active');
+      }
+
+      storedToken.is_revoked = true;
+      await storedToken.save({ transaction: t });
+
+      const newAccessToken = TokenUtil.generateAccessToken({
+        id: customer.id,
+        email: customer.email,
+        role: 'customer',
+        salon_id: customer.salon_id ?? null,
+      });
+
+      const newRefreshTokenString = TokenUtil.generateRefreshTokenString();
+      await RefreshToken.create(
+        {
+          token: newRefreshTokenString,
+          user_type: 'customer',
+          user_id: customer.id,
+          salon_id: customer.salon_id ?? null,
+          expires_at: TokenUtil.getRefreshTokenExpiry(30),
+          is_revoked: false,
+        },
+        { transaction: t }
+      );
+
+      return {
+        accessToken: newAccessToken,
+        refreshToken: newRefreshTokenString,
+      };
     });
-
-    if (!storedToken || !storedToken.isValid()) {
-      throw new UnauthorizedError('Refresh token is invalid, expired, or revoked');
-    }
-
-    const customer = await Customer.findByPk(storedToken.user_id);
-    if (!customer || !customer.is_active) {
-      throw new UnauthorizedError('Customer account is no longer active');
-    }
-
-    storedToken.is_revoked = true;
-    await storedToken.save();
-
-    const newAccessToken = TokenUtil.generateAccessToken({
-      id: customer.id,
-      email: customer.email,
-      role: 'customer',
-      salon_id: customer.salon_id ?? null,
-    });
-
-    const newRefreshTokenString = TokenUtil.generateRefreshTokenString();
-    await RefreshToken.create({
-      token: newRefreshTokenString,
-      user_type: 'customer',
-      user_id: customer.id,
-      salon_id: customer.salon_id ?? null,
-      expires_at: TokenUtil.getRefreshTokenExpiry(30),
-      is_revoked: false,
-    });
-
-    return {
-      accessToken: newAccessToken,
-      refreshToken: newRefreshTokenString,
-    };
   }
 
   /**
