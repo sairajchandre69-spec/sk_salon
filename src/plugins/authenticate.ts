@@ -14,15 +14,18 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
   }
 
   const token = authHeader.substring(7).trim();
+  if (!token) {
+    ResponseUtil.error(reply, 'Authorization header with Bearer token is required', 401);
+    return;
+  }
 
   try {
     const decoded = TokenUtil.verifyAccessToken(token);
     request.user = decoded;
-  } catch (error: any) {
+  } catch {
     ResponseUtil.error(reply, 'Access token is invalid or has expired', 401);
     return;
   }
 }
 
 export default authenticate;
-

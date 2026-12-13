@@ -1,8 +1,9 @@
 import { sequelize } from '../models';
 import { env } from '../config/env';
+import { runMultiSalonMigration } from './migrate';
 
 /**
- * Initializes and tests connection to the database, and optionally synchronizes models.
+ * Initializes and tests connection to the database, safely migrating and synchronizing models.
  */
 export async function connectDatabase(): Promise<void> {
   try {
@@ -13,8 +14,9 @@ export async function connectDatabase(): Promise<void> {
     console.log(`[Database]: ${env.DB_DIALECT.toUpperCase()} connection established successfully to ${target}.`);
 
     if (env.NODE_ENV === 'development' || env.DB_SYNC) {
+      await runMultiSalonMigration();
       await sequelize.sync({ alter: false });
-      console.log('[Database]: Sequelize models synchronized successfully.');
+      console.log('[Database]: Multi-salon schema verified and Sequelize models synchronized successfully.');
     }
   } catch (error) {
     console.error(`[Database Error]: Unable to connect to ${env.DB_DIALECT} database:`, error);

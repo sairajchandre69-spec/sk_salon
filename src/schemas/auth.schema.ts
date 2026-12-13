@@ -8,6 +8,7 @@ export const registerSchema = {
       phone: { type: 'string', minLength: 7, maxLength: 20 },
       password: { type: 'string', minLength: 6, maxLength: 255 },
       profile_image: { type: ['string', 'null'] },
+      salon_id: { type: ['integer', 'null'], minimum: 1 },
     },
     additionalProperties: false,
   },

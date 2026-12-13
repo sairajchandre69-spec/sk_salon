@@ -1,4 +1,5 @@
 import sequelize from '../config/database';
+import { Salon } from './Salon';
 import { Customer } from './Customer';
 import { Admin } from './Admin';
 import { Staff } from './Staff';
@@ -6,6 +7,87 @@ import { Service } from './Service';
 import { Booking } from './Booking';
 import { Wishlist } from './Wishlist';
 import { RefreshToken } from './RefreshToken';
+
+// ==========================================
+// 0. Multi-Salon Associations (1:N)
+// ==========================================
+Salon.hasMany(Admin, {
+  foreignKey: 'salon_id',
+  as: 'admins',
+  onDelete: 'SET NULL',
+  onUpdate: 'CASCADE',
+});
+Admin.belongsTo(Salon, {
+  foreignKey: 'salon_id',
+  as: 'salon',
+  onDelete: 'SET NULL',
+  onUpdate: 'CASCADE',
+});
+
+Salon.hasMany(Customer, {
+  foreignKey: 'salon_id',
+  as: 'customers',
+  onDelete: 'SET NULL',
+  onUpdate: 'CASCADE',
+});
+Customer.belongsTo(Salon, {
+  foreignKey: 'salon_id',
+  as: 'salon',
+  onDelete: 'SET NULL',
+  onUpdate: 'CASCADE',
+});
+
+Salon.hasMany(Staff, {
+  foreignKey: 'salon_id',
+  as: 'staff',
+  onDelete: 'RESTRICT',
+  onUpdate: 'CASCADE',
+});
+Staff.belongsTo(Salon, {
+  foreignKey: 'salon_id',
+  as: 'salon',
+  onDelete: 'RESTRICT',
+  onUpdate: 'CASCADE',
+});
+
+Salon.hasMany(Service, {
+  foreignKey: 'salon_id',
+  as: 'services',
+  onDelete: 'RESTRICT',
+  onUpdate: 'CASCADE',
+});
+Service.belongsTo(Salon, {
+  foreignKey: 'salon_id',
+  as: 'salon',
+  onDelete: 'RESTRICT',
+  onUpdate: 'CASCADE',
+});
+
+Salon.hasMany(Booking, {
+  foreignKey: 'salon_id',
+  as: 'bookings',
+  onDelete: 'RESTRICT',
+  onUpdate: 'CASCADE',
+});
+Booking.belongsTo(Salon, {
+  foreignKey: 'salon_id',
+  as: 'salon',
+  onDelete: 'RESTRICT',
+  onUpdate: 'CASCADE',
+});
+
+Salon.hasMany(Wishlist, {
+  foreignKey: 'salon_id',
+  as: 'wishlists',
+  onDelete: 'CASCADE',
+  onUpdate: 'CASCADE',
+});
+Wishlist.belongsTo(Salon, {
+  foreignKey: 'salon_id',
+  as: 'salon',
+  onDelete: 'CASCADE',
+  onUpdate: 'CASCADE',
+});
 
 // ==========================================
 // 1. Customer <-> Booking Association (1:N)
@@ -103,9 +185,9 @@ Service.belongsToMany(Customer, {
   as: 'wishlisted_customers',
 });
 
-// Export all models and sequelize instance
 export {
   sequelize,
+  Salon,
   Customer,
   Admin,
   Staff,
@@ -117,6 +199,7 @@ export {
 
 export default {
   sequelize,
+  Salon,
   Customer,
   Admin,
   Staff,
@@ -125,4 +208,3 @@ export default {
   Wishlist,
   RefreshToken,
 };
-

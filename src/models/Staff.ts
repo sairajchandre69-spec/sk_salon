@@ -12,6 +12,7 @@ import sequelize from '../config/database';
 // 1. Staff Attributes Interface
 export interface StaffAttributes {
   id: number;
+  salon_id: number;
   name: string;
   email: string;
   phone: string;
@@ -31,6 +32,7 @@ export class Staff
   implements StaffAttributes
 {
   declare id: number;
+  declare salon_id: number;
   declare name: string;
   declare email: string;
   declare phone: string;
@@ -55,6 +57,17 @@ Staff.init(
       primaryKey: true,
       allowNull: false,
       comment: 'Primary key for service staff',
+    },
+    salon_id: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: 'salons',
+        key: 'id',
+      },
+      onUpdate: 'CASCADE',
+      onDelete: 'RESTRICT',
+      comment: 'Foreign key referencing salon this staff member belongs to',
     },
     name: {
       type: DataTypes.STRING(100),
@@ -118,6 +131,14 @@ Staff.init(
         unique: true,
         name: 'idx_staff_email_unique',
         fields: ['email'],
+      },
+      {
+        name: 'idx_staff_salon_id',
+        fields: ['salon_id'],
+      },
+      {
+        name: 'idx_staff_salon_active',
+        fields: ['salon_id', 'is_active'],
       },
       {
         name: 'idx_staff_phone',

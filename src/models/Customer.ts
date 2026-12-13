@@ -14,6 +14,7 @@ import { PasswordUtil } from '../utils/password';
 // 1. Interface for all Customer attributes
 export interface CustomerAttributes {
   id: number;
+  salon_id: number | null;
   name: string;
   email: string;
   phone: string;
@@ -26,7 +27,10 @@ export interface CustomerAttributes {
 
 // 2. Interface for Customer creation attributes (optional fields on insert)
 export interface CustomerCreationAttributes
-  extends Optional<CustomerAttributes, 'id' | 'profile_image' | 'is_active' | 'created_at' | 'updated_at'> {}
+  extends Optional<
+    CustomerAttributes,
+    'id' | 'salon_id' | 'profile_image' | 'is_active' | 'created_at' | 'updated_at'
+  > {}
 
 // 3. Customer Sequelize Model class
 export class Customer
@@ -34,6 +38,7 @@ export class Customer
   implements CustomerAttributes
 {
   declare id: number;
+  declare salon_id: number | null;
   declare name: string;
   declare email: string;
   declare phone: string;
@@ -85,6 +90,18 @@ Customer.init(
       primaryKey: true,
       allowNull: false,
       comment: 'Primary key for customer',
+    },
+    salon_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+      references: {
+        model: 'salons',
+        key: 'id',
+      },
+      onUpdate: 'CASCADE',
+      onDelete: 'SET NULL',
+      comment: 'Primary/preferred salon ID for customer',
     },
     name: {
       type: DataTypes.STRING(100),
@@ -156,6 +173,10 @@ Customer.init(
         unique: true,
         name: 'idx_customers_email_unique',
         fields: ['email'],
+      },
+      {
+        name: 'idx_customers_salon_id',
+        fields: ['salon_id'],
       },
       {
         name: 'idx_customers_phone',

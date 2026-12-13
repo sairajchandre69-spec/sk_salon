@@ -1,5 +1,10 @@
-import { Customer, RefreshToken } from '../models';
-import { ConflictError, UnauthorizedError, ForbiddenError } from '../utils/errors';
+import { Customer, RefreshToken, Salon } from '../models';
+import {
+  ConflictError,
+  UnauthorizedError,
+  ForbiddenError,
+  NotFoundError,
+} from '../utils/errors';
 import { TokenUtil } from '../utils/token';
 
 export interface RegisterCustomerInput {
@@ -8,6 +13,7 @@ export interface RegisterCustomerInput {
   phone: string;
   password: string;
   profile_image?: string | null;
+  salon_id?: number | null;
 }
 
 export interface LoginCustomerInput {
@@ -28,14 +34,25 @@ export class AuthService {
   public async register(input: RegisterCustomerInput): Promise<AuthTokensResult> {
     const normalizedEmail = input.email.trim().toLowerCase();
 
-    // 1. Verify email uniqueness
     const existing = await Customer.findOne({ where: { email: normalizedEmail } });
     if (existing) {
       throw new ConflictError('A customer with this email address already exists');
     }
 
-    // 2. Create customer record (password hashed via Sequelize beforeCreate hook)
+    let resolvedSalonId: number | null = null;
+    if (input.salon_id) {
+      const salon = await Salon.findByPk(input.salon_id);
+      if (!salon) {
+        throw new NotFoundError('Selected salon not found');
+      }
+      if (!salon.isOperational()) {
+        throw new ForbiddenError('Selected salon is not currently active');
+      }
+      resolvedSalonId = salon.id;
+    }
+
     const customer = await Customer.create({
+      salon_id: resolvedSalonId,
       name: input.name.trim(),
       email: normalizedEmail,
       phone: input.phone.trim(),
@@ -44,19 +61,19 @@ export class AuthService {
       is_active: true,
     });
 
-    // 3. Issue access token
     const accessToken = TokenUtil.generateAccessToken({
       id: customer.id,
       email: customer.email,
       role: 'customer',
+      salon_id: customer.salon_id ?? null,
     });
 
-    // 4. Issue and persist refresh token
     const refreshTokenString = TokenUtil.generateRefreshTokenString();
     await RefreshToken.create({
       token: refreshTokenString,
       user_type: 'customer',
       user_id: customer.id,
+      salon_id: customer.salon_id ?? null,
       expires_at: TokenUtil.getRefreshTokenExpiry(30),
       is_revoked: false,
     });
@@ -74,36 +91,33 @@ export class AuthService {
   public async login(input: LoginCustomerInput): Promise<AuthTokensResult> {
     const normalizedEmail = input.email.trim().toLowerCase();
 
-    // 1. Locate customer by email
     const customer = await Customer.findOne({ where: { email: normalizedEmail } });
     if (!customer) {
       throw new UnauthorizedError('Invalid email or password');
     }
 
-    // 2. Check if customer account is active
     if (!customer.is_active) {
       throw new ForbiddenError('Your account has been deactivated. Please contact support.');
     }
 
-    // 3. Verify bcrypt password hash
     const isPasswordValid = await customer.comparePassword(input.password);
     if (!isPasswordValid) {
       throw new UnauthorizedError('Invalid email or password');
     }
 
-    // 4. Issue access token
     const accessToken = TokenUtil.generateAccessToken({
       id: customer.id,
       email: customer.email,
       role: 'customer',
+      salon_id: customer.salon_id ?? null,
     });
 
-    // 5. Issue and persist refresh token
     const refreshTokenString = TokenUtil.generateRefreshTokenString();
     await RefreshToken.create({
       token: refreshTokenString,
       user_type: 'customer',
       user_id: customer.id,
+      salon_id: customer.salon_id ?? null,
       expires_at: TokenUtil.getRefreshTokenExpiry(30),
       is_revoked: false,
     });
@@ -123,7 +137,6 @@ export class AuthService {
       throw new UnauthorizedError('Refresh token is required');
     }
 
-    // 1. Locate active, non-revoked refresh token
     const storedToken = await RefreshToken.findOne({
       where: {
         token: tokenString,
@@ -136,21 +149,19 @@ export class AuthService {
       throw new UnauthorizedError('Refresh token is invalid, expired, or revoked');
     }
 
-    // 2. Verify customer existence and status
     const customer = await Customer.findByPk(storedToken.user_id);
     if (!customer || !customer.is_active) {
       throw new UnauthorizedError('Customer account is no longer active');
     }
 
-    // 3. Revoke current refresh token (prevent reuse / token replay)
     storedToken.is_revoked = true;
     await storedToken.save();
 
-    // 4. Generate new token pair (Token Rotation)
     const newAccessToken = TokenUtil.generateAccessToken({
       id: customer.id,
       email: customer.email,
       role: 'customer',
+      salon_id: customer.salon_id ?? null,
     });
 
     const newRefreshTokenString = TokenUtil.generateRefreshTokenString();
@@ -158,6 +169,7 @@ export class AuthService {
       token: newRefreshTokenString,
       user_type: 'customer',
       user_id: customer.id,
+      salon_id: customer.salon_id ?? null,
       expires_at: TokenUtil.getRefreshTokenExpiry(30),
       is_revoked: false,
     });

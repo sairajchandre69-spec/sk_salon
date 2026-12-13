@@ -1,7 +1,7 @@
 import { Op } from 'sequelize';
 import { Staff, Booking, Service, Customer } from '../models';
-import { env } from '../config/env';
 import { NotFoundError, ConflictError } from '../utils/errors';
+import { getLikeOperator, normalizePagination } from '../utils/pagination';
 
 export interface CreateStaffInput {
   name: string;
@@ -21,9 +21,9 @@ export interface UpdateStaffInput {
 
 export class StaffService {
   /**
-   * Registers a new staff technician in the system.
+   * Registers a new staff technician scoped to the admin's salon.
    */
-  public async createStaff(input: CreateStaffInput): Promise<Staff> {
+  public async createStaff(salonId: number, input: CreateStaffInput): Promise<Staff> {
     const normalizedEmail = input.email.trim().toLowerCase();
 
     const existing = await Staff.findOne({ where: { email: normalizedEmail } });
@@ -32,6 +32,7 @@ export class StaffService {
     }
 
     return Staff.create({
+      salon_id: salonId,
       name: input.name.trim(),
       email: normalizedEmail,
       phone: input.phone.trim(),
@@ -41,12 +42,12 @@ export class StaffService {
   }
 
   /**
-   * Updates an existing staff member's profile or specialization.
+   * Updates an existing staff member belonging to the admin's salon.
    */
-  public async updateStaff(id: number, input: UpdateStaffInput): Promise<Staff> {
-    const staff = await Staff.findByPk(id);
+  public async updateStaff(salonId: number, id: number, input: UpdateStaffInput): Promise<Staff> {
+    const staff = await Staff.findOne({ where: { id, salon_id: salonId } });
     if (!staff) {
-      throw new NotFoundError('Staff member not found');
+      throw new NotFoundError('Staff member not found in your salon');
     }
 
     if (input.email && input.email.trim().toLowerCase() !== staff.email) {
@@ -68,12 +69,12 @@ export class StaffService {
   }
 
   /**
-   * Deactivates a staff member so they are no longer eligible for new booking slots.
+   * Deactivates a staff member belonging to the admin's salon.
    */
-  public async deleteStaff(id: number): Promise<{ message: string }> {
-    const staff = await Staff.findByPk(id);
+  public async deleteStaff(salonId: number, id: number): Promise<{ message: string }> {
+    const staff = await Staff.findOne({ where: { id, salon_id: salonId } });
     if (!staff) {
-      throw new NotFoundError('Staff member not found');
+      throw new NotFoundError('Staff member not found in your salon');
     }
 
     staff.is_active = false;
@@ -83,26 +84,26 @@ export class StaffService {
   }
 
   /**
-   * Retrieves all staff members with optional filtering and pagination.
+   * Retrieves all staff members for the admin's salon with optional filtering and pagination.
    */
-  public async getAllStaff(options: {
-    search?: string;
-    specialization?: string;
-    is_active?: boolean;
-    page?: number;
-    limit?: number;
-  } = {}): Promise<{ staff: Staff[]; total: number; page: number; totalPages: number }> {
-    const page = Math.max(1, options.page || 1);
-    const limit = Math.max(1, Math.min(100, options.limit || 10));
-    const offset = (page - 1) * limit;
-
-    const where: Record<string, any> = {};
+  public async getAllStaff(
+    salonId: number,
+    options: {
+      search?: string;
+      specialization?: string;
+      is_active?: boolean;
+      page?: number;
+      limit?: number;
+    } = {}
+  ): Promise<{ staff: Staff[]; total: number; page: number; totalPages: number }> {
+    const { page, limit, offset } = normalizePagination(options);
+    const where: Record<string | symbol, unknown> = { salon_id: salonId };
 
     if (options.is_active !== undefined) {
       where.is_active = options.is_active;
     }
 
-    const likeOp = env.DB_DIALECT === 'postgres' ? Op.iLike : Op.like;
+    const likeOp = getLikeOperator();
 
     if (options.specialization) {
       where.specialization = { [likeOp]: `%${options.specialization.trim()}%` };
@@ -110,7 +111,7 @@ export class StaffService {
 
     if (options.search && options.search.trim()) {
       const searchTerm = `%${options.search.trim()}%`;
-      where[Op.or as unknown as string] = [
+      where[Op.or] = [
         { name: { [likeOp]: searchTerm } },
         { email: { [likeOp]: searchTerm } },
         { phone: { [likeOp]: searchTerm } },
@@ -133,27 +134,28 @@ export class StaffService {
   }
 
   /**
-   * Retrieves single staff member by ID.
+   * Retrieves single staff member by ID scoped to the admin's salon.
    */
-  public async getStaffById(id: number): Promise<Staff> {
-    const staff = await Staff.findByPk(id);
+  public async getStaffById(salonId: number, id: number): Promise<Staff> {
+    const staff = await Staff.findOne({ where: { id, salon_id: salonId } });
     if (!staff) {
-      throw new NotFoundError('Staff member not found');
+      throw new NotFoundError('Staff member not found in your salon');
     }
     return staff;
   }
 
   /**
-   * Retrieves daily appointment schedule for a specific staff member.
+   * Retrieves daily appointment schedule for a specific staff member in the admin's salon.
    */
-  public async getStaffSchedule(staffId: number, date: string): Promise<Booking[]> {
-    const staff = await Staff.findByPk(staffId);
+  public async getStaffSchedule(salonId: number, staffId: number, date: string): Promise<Booking[]> {
+    const staff = await Staff.findOne({ where: { id: staffId, salon_id: salonId } });
     if (!staff) {
-      throw new NotFoundError('Staff member not found');
+      throw new NotFoundError('Staff member not found in your salon');
     }
 
     return Booking.findAll({
       where: {
+        salon_id: salonId,
         staff_id: staffId,
         booking_date: date,
         status: { [Op.in]: ['pending', 'accepted', 'completed'] },
@@ -168,4 +170,3 @@ export class StaffService {
 }
 
 export default new StaffService();
-

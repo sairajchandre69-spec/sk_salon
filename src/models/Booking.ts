@@ -5,6 +5,7 @@ import {
   BelongsToGetAssociationMixin,
 } from 'sequelize';
 import sequelize from '../config/database';
+import { Salon } from './Salon';
 import { Customer } from './Customer';
 import { Service } from './Service';
 import { Staff } from './Staff';
@@ -14,6 +15,7 @@ export type BookingStatus = 'pending' | 'accepted' | 'rejected' | 'completed' | 
 // 1. Booking Attributes Interface
 export interface BookingAttributes {
   id: number;
+  salon_id: number;
   customer_id: number;
   service_id: number;
   staff_id: number | null;
@@ -39,6 +41,7 @@ export class Booking
   extends Model<BookingAttributes, BookingCreationAttributes>
   implements BookingAttributes {
   declare id: number;
+  declare salon_id: number;
   declare customer_id: number;
   declare service_id: number;
   declare staff_id: number | null;
@@ -58,6 +61,7 @@ export class Booking
   declare getStaff: BelongsToGetAssociationMixin<Staff>;
 
   // Eager-loaded association properties
+  declare readonly salon?: Salon;
   declare readonly customer?: Customer;
   declare readonly service?: Service;
   declare readonly staff?: Staff;
@@ -71,6 +75,17 @@ Booking.init(
       primaryKey: true,
       allowNull: false,
       comment: 'Primary key for booking transaction',
+    },
+    salon_id: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: 'salons',
+        key: 'id',
+      },
+      onUpdate: 'CASCADE',
+      onDelete: 'RESTRICT',
+      comment: 'Foreign key referencing salon where booking is scheduled',
     },
     customer_id: {
       type: DataTypes.INTEGER,
@@ -152,6 +167,14 @@ Booking.init(
     createdAt: 'created_at',
     updatedAt: 'updated_at',
     indexes: [
+      {
+        name: 'idx_bookings_salon_id',
+        fields: ['salon_id'],
+      },
+      {
+        name: 'idx_bookings_salon_date_status',
+        fields: ['salon_id', 'booking_date', 'status'],
+      },
       {
         name: 'idx_bookings_customer_id',
         fields: ['customer_id'],

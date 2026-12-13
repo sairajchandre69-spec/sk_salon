@@ -5,12 +5,14 @@ import {
   BelongsToGetAssociationMixin,
 } from 'sequelize';
 import sequelize from '../config/database';
+import { Salon } from './Salon';
 import { Customer } from './Customer';
 import { Service } from './Service';
 
 // 1. Wishlist Attributes Interface
 export interface WishlistAttributes {
   id: number;
+  salon_id: number;
   customer_id: number;
   service_id: number;
   created_at?: Date;
@@ -26,6 +28,7 @@ export class Wishlist
   implements WishlistAttributes
 {
   declare id: number;
+  declare salon_id: number;
   declare customer_id: number;
   declare service_id: number;
 
@@ -35,6 +38,7 @@ export class Wishlist
   declare getCustomer: BelongsToGetAssociationMixin<Customer>;
   declare getService: BelongsToGetAssociationMixin<Service>;
 
+  declare readonly salon?: Salon;
   declare readonly customer?: Customer;
   declare readonly service?: Service;
 }
@@ -47,6 +51,17 @@ Wishlist.init(
       primaryKey: true,
       allowNull: false,
       comment: 'Primary key for wishlist entry',
+    },
+    salon_id: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: 'salons',
+        key: 'id',
+      },
+      onUpdate: 'CASCADE',
+      onDelete: 'CASCADE',
+      comment: 'Foreign key referencing salon of the wishlisted service',
     },
     customer_id: {
       type: DataTypes.INTEGER,
@@ -91,6 +106,14 @@ Wishlist.init(
         unique: true,
         name: 'idx_wishlist_customer_service_unique',
         fields: ['customer_id', 'service_id'],
+      },
+      {
+        name: 'idx_wishlists_salon_id',
+        fields: ['salon_id'],
+      },
+      {
+        name: 'idx_wishlists_customer_salon',
+        fields: ['customer_id', 'salon_id'],
       },
       {
         name: 'idx_wishlists_customer_id',

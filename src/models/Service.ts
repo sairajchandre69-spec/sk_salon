@@ -10,6 +10,7 @@ import sequelize from '../config/database';
 // 1. Service Attributes Interface
 export interface ServiceAttributes {
   id: number;
+  salon_id: number;
   service_name: string;
   description: string;
   price: number;
@@ -29,6 +30,7 @@ export class Service
   extends Model<ServiceAttributes, ServiceCreationAttributes>
   implements ServiceAttributes {
   declare id: number;
+  declare salon_id: number;
   declare service_name: string;
   declare description: string;
   declare price: number;
@@ -55,6 +57,17 @@ Service.init(
       primaryKey: true,
       allowNull: false,
       comment: 'Primary key for service catalogue item',
+    },
+    salon_id: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: 'salons',
+        key: 'id',
+      },
+      onUpdate: 'CASCADE',
+      onDelete: 'RESTRICT',
+      comment: 'Foreign key referencing salon offering this service',
     },
     service_name: {
       type: DataTypes.STRING(150),
@@ -118,6 +131,14 @@ Service.init(
     createdAt: 'created_at',
     updatedAt: 'updated_at',
     indexes: [
+      {
+        name: 'idx_services_salon_id',
+        fields: ['salon_id'],
+      },
+      {
+        name: 'idx_services_salon_active',
+        fields: ['salon_id', 'is_active'],
+      },
       {
         name: 'idx_services_name',
         fields: ['service_name'],

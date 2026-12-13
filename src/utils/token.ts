@@ -1,11 +1,13 @@
 import jwt, { SignOptions } from 'jsonwebtoken';
 import crypto from 'crypto';
 import { env } from '../config/env';
+import type { AuthenticatedRole } from '../types/fastify';
 
 export interface JwtUserPayload {
   id: number;
   email: string;
-  role: 'customer' | 'admin' | 'super_admin' | 'manager';
+  role: AuthenticatedRole;
+  salon_id: number | null;
 }
 
 export class TokenUtil {
@@ -14,7 +16,7 @@ export class TokenUtil {
    */
   public static generateAccessToken(payload: JwtUserPayload): string {
     const options: SignOptions = {
-      expiresIn: (env.JWT_EXPIRES_IN as any) || '7d',
+      expiresIn: (env.JWT_EXPIRES_IN as SignOptions['expiresIn']) || '7d',
     };
     return jwt.sign(payload, env.JWT_SECRET, options);
   }
@@ -23,7 +25,11 @@ export class TokenUtil {
    * Verifies and decodes a JWT Access Token
    */
   public static verifyAccessToken(token: string): JwtUserPayload {
-    return jwt.verify(token, env.JWT_SECRET) as JwtUserPayload;
+    const decoded = jwt.verify(token, env.JWT_SECRET) as JwtUserPayload;
+    return {
+      ...decoded,
+      salon_id: decoded.salon_id ?? null,
+    };
   }
 
   /**
@@ -44,4 +50,3 @@ export class TokenUtil {
 }
 
 export default TokenUtil;
-

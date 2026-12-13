@@ -52,13 +52,21 @@ export const env = {
   JWT_SECRET: jwtSecret || 'dev_only_fallback_secret_do_not_use_in_production',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
 
-  // One-time initial admin bootstrap
+  // One-time initial super admin bootstrap (supports INITIAL_SUPER_ADMIN_* and legacy INITIAL_ADMIN_*)
+  INITIAL_SUPER_ADMIN_NAME:
+    process.env.INITIAL_SUPER_ADMIN_NAME || process.env.INITIAL_ADMIN_NAME,
+  INITIAL_SUPER_ADMIN_EMAIL:
+    process.env.INITIAL_SUPER_ADMIN_EMAIL || process.env.INITIAL_ADMIN_EMAIL,
+  INITIAL_SUPER_ADMIN_PASSWORD:
+    process.env.INITIAL_SUPER_ADMIN_PASSWORD || process.env.INITIAL_ADMIN_PASSWORD,
   INITIAL_ADMIN_NAME: process.env.INITIAL_ADMIN_NAME,
   INITIAL_ADMIN_EMAIL: process.env.INITIAL_ADMIN_EMAIL,
   INITIAL_ADMIN_PASSWORD: process.env.INITIAL_ADMIN_PASSWORD,
 
   // Security
   BCRYPT_SALT_ROUNDS: parseInt(process.env.BCRYPT_SALT_ROUNDS || '10', 10),
+  AUTH_RATE_LIMIT_MAX: parseInt(process.env.AUTH_RATE_LIMIT_MAX || '30', 10),
+  AUTH_RATE_LIMIT_WINDOW: process.env.AUTH_RATE_LIMIT_WINDOW || '1 minute',
 
   // CORS
   CORS_ORIGIN: process.env.CORS_ORIGIN || '*',

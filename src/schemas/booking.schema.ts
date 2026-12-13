@@ -3,8 +3,9 @@ export const createBookingSchema = {
     type: 'object',
     required: ['service_id', 'booking_date', 'start_time'],
     properties: {
+      salon_id: { type: ['integer', 'null'], minimum: 1 },
       service_id: { type: 'integer', minimum: 1 },
-      staff_id: { type: 'integer', minimum: 1 },
+      staff_id: { type: ['integer', 'null'], minimum: 1 },
       booking_date: {
         type: 'string',
         pattern: '^\\d{4}-\\d{2}-\\d{2}$',

@@ -1,9 +1,16 @@
 import { Op, Transaction } from 'sequelize';
 import sequelize from '../config/database';
-import { Booking, Service, Staff } from '../models';
-import { BadRequestError, NotFoundError, ConflictError } from '../utils/errors';
+import { Booking, Salon, Service, Staff } from '../models';
+import {
+  BadRequestError,
+  NotFoundError,
+  ConflictError,
+  ForbiddenError,
+} from '../utils/errors';
+import { normalizePagination } from '../utils/pagination';
 
 export interface CreateBookingInput {
+  salon_id?: number | null;
   service_id: number;
   staff_id?: number | null;
   booking_date: string; // YYYY-MM-DD
@@ -18,9 +25,6 @@ export interface AvailableSlot {
 }
 
 export class BookingService {
-  /**
-   * Helper to format time strings consistently to HH:MM:SS
-   */
   private normalizeTime(time: string): string {
     const parts = time.split(':');
     const hh = parts[0].padStart(2, '0');
@@ -29,9 +33,6 @@ export class BookingService {
     return `${hh}:${mm}:${ss}`;
   }
 
-  /**
-   * Calculates appointment end time from start time and duration in minutes.
-   */
   public calculateEndTime(startTime: string, durationMinutes: number): string {
     const normalized = this.normalizeTime(startTime);
     const [hours, minutes] = normalized.split(':').map(Number);
@@ -45,12 +46,11 @@ export class BookingService {
   }
 
   /**
-   * Creates a new booking with ACID transaction and row-level locking to prevent race conditions and overlapping.
+   * Creates a new salon-scoped booking with ACID transaction and row-level locking.
    */
   public async createBooking(customerId: number, input: CreateBookingInput): Promise<Booking> {
     const normalizedStartTime = this.normalizeTime(input.start_time);
 
-    // Validate booking date is not in the past
     const today = new Date().toISOString().split('T')[0];
     if (input.booking_date < today) {
       throw new BadRequestError('Cannot create a booking for a past date');
@@ -59,7 +59,7 @@ export class BookingService {
     return sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (t: Transaction) => {
-        // 1. Fetch Service and lock row for duration calculation
+        // 1. Fetch Service and verify Salon operational status
         const service = await Service.findOne({
           where: { id: input.service_id, is_active: true },
           transaction: t,
@@ -69,27 +69,45 @@ export class BookingService {
           throw new NotFoundError('Selected service does not exist or is inactive');
         }
 
-        // 2. Calculate accurate end time based on service duration
-        const calculatedEndTime = this.calculateEndTime(normalizedStartTime, service.duration_minutes);
+        if (input.salon_id && Number(input.salon_id) !== service.salon_id) {
+          throw new BadRequestError('Selected service does not belong to the chosen salon');
+        }
+
+        const salon = await Salon.findByPk(service.salon_id, { transaction: t });
+        if (!salon) {
+          throw new NotFoundError('Salon for the selected service was not found');
+        }
+        if (!salon.isOperational()) {
+          throw new ForbiddenError(
+            `Salon '${salon.salon_name}' is currently ${salon.status} and cannot accept new bookings`
+          );
+        }
+
+        const salonId = salon.id;
+        const calculatedEndTime = this.calculateEndTime(
+          normalizedStartTime,
+          service.duration_minutes
+        );
 
         let assignedStaffId: number | null = null;
 
-        // 3. If customer selected a specific staff member
+        // 2. Staff validation / auto-assignment strictly within salonId
         if (input.staff_id) {
-          // Lock staff row with SELECT FOR UPDATE to serialize concurrent bookings for this staff
           const staff = await Staff.findOne({
-            where: { id: input.staff_id, is_active: true },
+            where: { id: input.staff_id, salon_id: salonId, is_active: true },
             transaction: t,
             lock: t.LOCK.UPDATE,
           });
 
           if (!staff) {
-            throw new NotFoundError('Requested staff member is not found or is currently inactive');
+            throw new NotFoundError(
+              'Requested staff member was not found in this salon or is currently inactive'
+            );
           }
 
-          // Check if this staff already has an overlapping active booking
           const overlappingBooking = await Booking.findOne({
             where: {
+              salon_id: salonId,
               staff_id: staff.id,
               booking_date: input.booking_date,
               status: { [Op.in]: ['pending', 'accepted'] },
@@ -110,9 +128,8 @@ export class BookingService {
 
           assignedStaffId = staff.id;
         } else {
-          // 4. Auto-assignment strategy: find available active staff member who has no clashes
           const allActiveStaff = await Staff.findAll({
-            where: { is_active: true },
+            where: { salon_id: salonId, is_active: true },
             transaction: t,
             lock: t.LOCK.UPDATE,
           });
@@ -120,6 +137,7 @@ export class BookingService {
           for (const staffMember of allActiveStaff) {
             const hasClash = await Booking.findOne({
               where: {
+                salon_id: salonId,
                 staff_id: staffMember.id,
                 booking_date: input.booking_date,
                 status: { [Op.in]: ['pending', 'accepted'] },
@@ -137,12 +155,12 @@ export class BookingService {
               break;
             }
           }
-          // If no staff is currently available, assignedStaffId remains null and admin can assign later
         }
 
-        // 5. Persist the Booking record
+        // 3. Persist booking with authoritative salon_id
         const booking = await Booking.create(
           {
+            salon_id: salonId,
             customer_id: customerId,
             service_id: service.id,
             staff_id: assignedStaffId,
@@ -156,9 +174,9 @@ export class BookingService {
           { transaction: t }
         );
 
-        // 6. Reload with associations for rich response
         return (await Booking.findByPk(booking.id, {
           include: [
+            { model: Salon, as: 'salon', attributes: ['id', 'salon_code', 'salon_name', 'city', 'address'] },
             { model: Service, as: 'service' },
             { model: Staff, as: 'staff' },
           ],
@@ -169,7 +187,7 @@ export class BookingService {
   }
 
   /**
-   * Checks available appointment slots for a given date and service duration.
+   * Checks available appointment slots for a service within its salon.
    */
   public async checkAvailableSlots(
     serviceId: number,
@@ -181,12 +199,21 @@ export class BookingService {
       throw new NotFoundError('Service not found or is inactive');
     }
 
-    // Business hours: 09:00 to 18:00 (in 30-minute intervals)
-    const businessStartMinute = 9 * 60;  // 09:00 AM
-    const businessEndMinute = 18 * 60;   // 06:00 PM
+    const salon = await Salon.findByPk(service.salon_id, {
+      attributes: ['id', 'status', 'is_active', 'salon_name'],
+    });
+    if (!salon || !salon.isOperational()) {
+      throw new ForbiddenError('This salon is currently not accepting bookings');
+    }
+
+    const businessStartMinute = 9 * 60;
+    const businessEndMinute = 18 * 60;
     const slotStepMinutes = 30;
 
-    const staffWhere: Record<string, any> = { is_active: true };
+    const staffWhere: Record<string, unknown> = {
+      salon_id: service.salon_id,
+      is_active: true,
+    };
     if (staffId) {
       staffWhere.id = staffId;
     }
@@ -196,9 +223,9 @@ export class BookingService {
       return [];
     }
 
-    // Fetch existing active bookings for that date
     const existingBookings = await Booking.findAll({
       where: {
+        salon_id: service.salon_id,
         booking_date: date,
         status: { [Op.in]: ['pending', 'accepted'] },
         staff_id: { [Op.ne]: null },
@@ -207,17 +234,19 @@ export class BookingService {
 
     const slots: AvailableSlot[] = [];
 
-    for (let currentMinute = businessStartMinute; currentMinute + service.duration_minutes <= businessEndMinute; currentMinute += slotStepMinutes) {
+    for (
+      let currentMinute = businessStartMinute;
+      currentMinute + service.duration_minutes <= businessEndMinute;
+      currentMinute += slotStepMinutes
+    ) {
       const slotStartHours = Math.floor(currentMinute / 60);
       const slotStartMins = currentMinute % 60;
       const slotStartTime = `${String(slotStartHours).padStart(2, '0')}:${String(slotStartMins).padStart(2, '0')}:00`;
       const slotEndTime = this.calculateEndTime(slotStartTime, service.duration_minutes);
 
-      // Find which staff members are free during this slot
       const freeStaff = availableStaffList.filter((staff) => {
         const staffHasClash = existingBookings.some((booking) => {
           if (booking.staff_id !== staff.id) return false;
-          // Overlap check
           return slotStartTime < booking.end_time && slotEndTime > booking.start_time;
         });
         return !staffHasClash;
@@ -240,20 +269,17 @@ export class BookingService {
   }
 
   /**
-   * Retrieves paginated booking history for a specific customer.
+   * Retrieves paginated booking history for a customer with optional salon_id filter.
    */
   public async getCustomerBookings(
     customerId: number,
-    options: { status?: string; page?: number; limit?: number } = {}
+    options: { salon_id?: number; status?: string; page?: number; limit?: number } = {}
   ): Promise<{ bookings: Booking[]; total: number; page: number; totalPages: number }> {
-    const page = Math.max(1, options.page || 1);
-    const limit = Math.max(1, Math.min(100, options.limit || 10));
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = normalizePagination(options);
 
-    const where: Record<string, any> = { customer_id: customerId };
-    if (options.status) {
-      where.status = options.status;
-    }
+    const where: Record<string, unknown> = { customer_id: customerId };
+    if (options.status) where.status = options.status;
+    if (options.salon_id) where.salon_id = Number(options.salon_id);
 
     const { rows: bookings, count: total } = await Booking.findAndCountAll({
       where,
@@ -264,6 +290,7 @@ export class BookingService {
         ['start_time', 'DESC'],
       ],
       include: [
+        { model: Salon, as: 'salon', attributes: ['id', 'salon_code', 'salon_name', 'city', 'address'] },
         { model: Service, as: 'service' },
         { model: Staff, as: 'staff' },
       ],
@@ -277,9 +304,6 @@ export class BookingService {
     };
   }
 
-  /**
-   * Retrieves a single booking details for the authenticated customer.
-   */
   public async getBookingDetails(customerId: number, bookingId: number): Promise<Booking> {
     const booking = await Booking.findOne({
       where: {
@@ -287,6 +311,7 @@ export class BookingService {
         customer_id: customerId,
       },
       include: [
+        { model: Salon, as: 'salon', attributes: ['id', 'salon_code', 'salon_name', 'city', 'address'] },
         { model: Service, as: 'service' },
         { model: Staff, as: 'staff' },
       ],
@@ -299,9 +324,6 @@ export class BookingService {
     return booking;
   }
 
-  /**
-   * Allows customer to cancel a pending or accepted booking.
-   */
   public async cancelBooking(customerId: number, bookingId: number): Promise<Booking> {
     const booking = await Booking.findOne({
       where: {

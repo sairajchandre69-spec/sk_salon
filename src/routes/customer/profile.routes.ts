@@ -9,9 +9,9 @@ export const customerProfileRoutes: FastifyPluginAsync = async (fastify: Fastify
   fastify.addHook('preHandler', requireCustomer);
 
   fastify.get('/', customerProfileController.getProfile);
+  fastify.put('/', { schema: updateProfileSchema }, customerProfileController.updateProfile);
   fastify.put('/update', { schema: updateProfileSchema }, customerProfileController.updateProfile);
   fastify.put('/password', { schema: changePasswordSchema }, customerProfileController.changePassword);
 };
 
 export default customerProfileRoutes;
-

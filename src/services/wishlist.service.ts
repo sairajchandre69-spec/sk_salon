@@ -1,12 +1,12 @@
-import { Wishlist, Service } from '../models';
-import { NotFoundError, ConflictError } from '../utils/errors';
+import { Wishlist, Salon, Service } from '../models';
+import { NotFoundError, ConflictError, ForbiddenError } from '../utils/errors';
+import { normalizePagination } from '../utils/pagination';
 
 export class WishlistService {
   /**
-   * Adds a service to the customer's wishlist.
+   * Adds a service to the customer's wishlist, scoped to the service's salon.
    */
   public async addWishlist(customerId: number, serviceId: number): Promise<Wishlist> {
-    // 1. Verify service exists and is active
     const service = await Service.findOne({
       where: { id: serviceId, is_active: true },
     });
@@ -15,7 +15,13 @@ export class WishlistService {
       throw new NotFoundError('Service does not exist or is currently inactive');
     }
 
-    // 2. Check if already bookmarked
+    const salon = await Salon.findByPk(service.salon_id, {
+      attributes: ['id', 'status', 'is_active'],
+    });
+    if (!salon || !salon.isOperational()) {
+      throw new ForbiddenError('Cannot wishlist services from an inactive or unapproved salon');
+    }
+
     const existing = await Wishlist.findOne({
       where: {
         customer_id: customerId,
@@ -27,38 +33,42 @@ export class WishlistService {
       throw new ConflictError('This service is already in your wishlist');
     }
 
-    // 3. Create wishlist entry
     const entry = await Wishlist.create({
+      salon_id: service.salon_id,
       customer_id: customerId,
       service_id: serviceId,
     });
 
     return (await Wishlist.findByPk(entry.id, {
-      include: [{ model: Service, as: 'service' }],
+      include: [
+        { model: Salon, as: 'salon', attributes: ['id', 'salon_code', 'salon_name', 'city'] },
+        { model: Service, as: 'service' },
+      ],
     })) as Wishlist;
   }
 
   /**
-   * Retrieves all services in the customer's wishlist.
+   * Retrieves services in the customer's wishlist, optionally filtered by salon_id.
    */
   public async getWishlist(
     customerId: number,
-    options: { page?: number; limit?: number } = {}
+    options: { salon_id?: number; page?: number; limit?: number } = {}
   ): Promise<{ items: Wishlist[]; total: number; page: number; totalPages: number }> {
-    const page = Math.max(1, options.page || 1);
-    const limit = Math.max(1, Math.min(100, options.limit || 10));
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = normalizePagination(options);
+
+    const where: Record<string, unknown> = { customer_id: customerId };
+    if (options.salon_id) {
+      where.salon_id = Number(options.salon_id);
+    }
 
     const { rows: items, count: total } = await Wishlist.findAndCountAll({
-      where: { customer_id: customerId },
+      where,
       limit,
       offset,
       order: [['created_at', 'DESC']],
       include: [
-        {
-          model: Service,
-          as: 'service',
-        },
+        { model: Salon, as: 'salon', attributes: ['id', 'salon_code', 'salon_name', 'city'] },
+        { model: Service, as: 'service' },
       ],
     });
 
@@ -70,9 +80,6 @@ export class WishlistService {
     };
   }
 
-  /**
-   * Removes a service from the customer's wishlist.
-   */
   public async removeWishlist(customerId: number, serviceId: number): Promise<{ message: string }> {
     const deletedCount = await Wishlist.destroy({
       where: {
@@ -90,4 +97,3 @@ export class WishlistService {
 }
 
 export default new WishlistService();
-

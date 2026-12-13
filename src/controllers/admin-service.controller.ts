@@ -4,6 +4,7 @@ import adminServiceService, {
   UpdateServiceInput,
 } from '../services/admin-service.service';
 import { ResponseUtil } from '../utils/response';
+import { getAuthenticatedSalonId } from '../plugins/authorize';
 
 export interface AdminServiceQuery {
   search?: string;
@@ -13,15 +14,13 @@ export interface AdminServiceQuery {
 }
 
 export class AdminServiceController {
-  /**
-   * Creates a new service offering.
-   */
   public async createService(
     request: FastifyRequest<{ Body: CreateServiceInput }>,
     reply: FastifyReply
   ): Promise<FastifyReply> {
     try {
-      const service = await adminServiceService.createService(request.body);
+      const salonId = getAuthenticatedSalonId(request);
+      const service = await adminServiceService.createService(salonId, request.body);
       return ResponseUtil.success(reply, service, 'Service created successfully', 201);
     } catch (error: any) {
       const statusCode = error.statusCode || 500;
@@ -29,16 +28,14 @@ export class AdminServiceController {
     }
   }
 
-  /**
-   * Updates an existing service offering.
-   */
   public async updateService(
     request: FastifyRequest<{ Params: { id: string }; Body: UpdateServiceInput }>,
     reply: FastifyReply
   ): Promise<FastifyReply> {
     try {
+      const salonId = getAuthenticatedSalonId(request);
       const serviceId = parseInt(request.params.id, 10);
-      const updated = await adminServiceService.updateService(serviceId, request.body);
+      const updated = await adminServiceService.updateService(salonId, serviceId, request.body);
       return ResponseUtil.success(reply, updated, 'Service updated successfully', 200);
     } catch (error: any) {
       const statusCode = error.statusCode || 500;
@@ -46,16 +43,14 @@ export class AdminServiceController {
     }
   }
 
-  /**
-   * Deactivates a service offering.
-   */
   public async deleteService(
     request: FastifyRequest<{ Params: { id: string } }>,
     reply: FastifyReply
   ): Promise<FastifyReply> {
     try {
+      const salonId = getAuthenticatedSalonId(request);
       const serviceId = parseInt(request.params.id, 10);
-      const result = await adminServiceService.deleteService(serviceId);
+      const result = await adminServiceService.deleteService(salonId, serviceId);
       return ResponseUtil.success(reply, result, result.message, 200);
     } catch (error: any) {
       const statusCode = error.statusCode || 500;
@@ -63,15 +58,13 @@ export class AdminServiceController {
     }
   }
 
-  /**
-   * Retrieves all services for administration.
-   */
   public async getAllServices(
     request: FastifyRequest<{ Querystring: AdminServiceQuery }>,
     reply: FastifyReply
   ): Promise<FastifyReply> {
     try {
-      const result = await adminServiceService.getAllServices(request.query);
+      const salonId = getAuthenticatedSalonId(request);
+      const result = await adminServiceService.getAllServices(salonId, request.query);
       return ResponseUtil.success(reply, result, 'Services retrieved successfully', 200);
     } catch (error: any) {
       const statusCode = error.statusCode || 500;
@@ -79,16 +72,14 @@ export class AdminServiceController {
     }
   }
 
-  /**
-   * Retrieves a single service by ID.
-   */
   public async getServiceById(
     request: FastifyRequest<{ Params: { id: string } }>,
     reply: FastifyReply
   ): Promise<FastifyReply> {
     try {
+      const salonId = getAuthenticatedSalonId(request);
       const serviceId = parseInt(request.params.id, 10);
-      const service = await adminServiceService.getServiceById(serviceId);
+      const service = await adminServiceService.getServiceById(salonId, serviceId);
       return ResponseUtil.success(reply, service, 'Service retrieved successfully', 200);
     } catch (error: any) {
       const statusCode = error.statusCode || 500;
@@ -98,4 +89,3 @@ export class AdminServiceController {
 }
 
 export default new AdminServiceController();
-

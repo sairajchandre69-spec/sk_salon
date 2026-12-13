@@ -3,6 +3,7 @@ import serviceService from '../services/service.service';
 import { ResponseUtil } from '../utils/response';
 
 export interface GetServicesQuery {
+  salon_id?: number;
   search?: string;
   minPrice?: number;
   maxPrice?: number;

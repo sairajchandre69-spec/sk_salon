@@ -1,6 +1,7 @@
 import fastify, { FastifyInstance, FastifyError, FastifyRequest, FastifyReply } from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
 import { env } from './config/env';
 import appRoutes from './routes';
 import { ResponseUtil } from './utils/response';
@@ -14,9 +15,20 @@ export function buildApp(): FastifyInstance {
     trustProxy: true,
   });
 
-  // 1. Security & CORS Plugins
+  // 1. Security, Rate Limiting & CORS Plugins
   app.register(helmet, {
     contentSecurityPolicy: false,
+  });
+
+  app.register(rateLimit, {
+    global: false,
+    max: env.AUTH_RATE_LIMIT_MAX,
+    timeWindow: env.AUTH_RATE_LIMIT_WINDOW,
+    errorResponseBuilder: (_request, context) => ({
+      success: false,
+      message: `Too many requests. Please try again in ${context.after}.`,
+      data: null,
+    }),
   });
 
   app.register(cors, {
@@ -50,7 +62,6 @@ export function buildApp(): FastifyInstance {
 
   // 5. Centralized Error Handler
   app.setErrorHandler((error: FastifyError, _request: FastifyRequest, reply: FastifyReply) => {
-    // Fastify schema validation error handling
     if (error.validation) {
       const validationMessage = error.validation
         .map((err) => `${err.instancePath ? err.instancePath + ' ' : ''}${err.message}`)
@@ -59,9 +70,10 @@ export function buildApp(): FastifyInstance {
     }
 
     const statusCode = error.statusCode || 500;
-    const message = statusCode === 500 && env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : error.message || 'Something went wrong';
+    const message =
+      statusCode === 500 && env.NODE_ENV === 'production'
+        ? 'Internal server error'
+        : error.message || 'Something went wrong';
 
     return ResponseUtil.error(reply, message, statusCode);
   });
@@ -70,4 +82,3 @@ export function buildApp(): FastifyInstance {
 }
 
 export default buildApp;
-

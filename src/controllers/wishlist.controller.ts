@@ -4,6 +4,7 @@ import { ResponseUtil } from '../utils/response';
 import { UnauthorizedError } from '../utils/errors';
 
 export interface WishlistQuery {
+  salon_id?: number;
   page?: number;
   limit?: number;
 }

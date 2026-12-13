@@ -12,10 +12,9 @@ export const addWishlistSchema = {
 export const wishlistIdParamSchema = {
   params: {
     type: 'object',
-    required: ['id'],
+    required: ['serviceId'],
     properties: {
-      id: { type: 'string' },
+      serviceId: { type: 'string', pattern: '^[0-9]+$' },
     },
   },
 };
-

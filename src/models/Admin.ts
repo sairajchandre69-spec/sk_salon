@@ -2,11 +2,12 @@ import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../config/database';
 import { PasswordUtil } from '../utils/password';
 
-export type AdminRole = 'super_admin' | 'admin' | 'manager';
+export type AdminRole = 'super_admin' | 'salon_admin' | 'admin' | 'manager';
 
 // 1. Interface for Admin attributes
 export interface AdminAttributes {
   id: number;
+  salon_id: number | null;
   name: string;
   email: string;
   password?: string;
@@ -18,7 +19,10 @@ export interface AdminAttributes {
 
 // 2. Creation attributes interface
 export interface AdminCreationAttributes
-  extends Optional<AdminAttributes, 'id' | 'role' | 'is_active' | 'created_at' | 'updated_at'> {}
+  extends Optional<
+    AdminAttributes,
+    'id' | 'salon_id' | 'role' | 'is_active' | 'created_at' | 'updated_at'
+  > {}
 
 // 3. Admin Model class
 export class Admin
@@ -26,6 +30,7 @@ export class Admin
   implements AdminAttributes
 {
   declare id: number;
+  declare salon_id: number | null;
   declare name: string;
   declare email: string;
   declare password: string;
@@ -64,6 +69,18 @@ Admin.init(
       allowNull: false,
       comment: 'Primary key for admin user',
     },
+    salon_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+      references: {
+        model: 'salons',
+        key: 'id',
+      },
+      onUpdate: 'CASCADE',
+      onDelete: 'SET NULL',
+      comment: 'Foreign key referencing assigned salon (null for super_admin)',
+    },
     name: {
       type: DataTypes.STRING(100),
       allowNull: false,
@@ -99,9 +116,9 @@ Admin.init(
       comment: 'Bcrypt hashed admin password',
     },
     role: {
-      type: DataTypes.ENUM('super_admin', 'admin', 'manager'),
+      type: DataTypes.ENUM('super_admin', 'salon_admin', 'admin', 'manager'),
       allowNull: false,
-      defaultValue: 'admin',
+      defaultValue: 'salon_admin',
       comment: 'Role for role-based access control',
     },
     is_active: {
@@ -124,6 +141,10 @@ Admin.init(
         unique: true,
         name: 'idx_admins_email_unique',
         fields: ['email'],
+      },
+      {
+        name: 'idx_admins_salon_id',
+        fields: ['salon_id'],
       },
       {
         name: 'idx_admins_role',

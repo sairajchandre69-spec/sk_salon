@@ -1,6 +1,7 @@
 import { buildApp } from './app';
 import { env } from './config/env';
 import { connectDatabase, disconnectDatabase } from './database';
+import { ensureInitialAdmin } from './services/initial-admin.service';
 
 async function bootstrap(): Promise<void> {
   const app = buildApp();
@@ -9,7 +10,10 @@ async function bootstrap(): Promise<void> {
     // 1. Establish database connection & sync models
     await connectDatabase();
 
-    // 2. Start HTTP server
+    // 2. Create the initial admin if bootstrap credentials are configured
+    await ensureInitialAdmin();
+
+    // 3. Start HTTP server
     await app.listen({
       port: env.PORT,
       host: env.HOST,

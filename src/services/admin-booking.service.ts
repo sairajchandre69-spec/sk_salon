@@ -1,7 +1,8 @@
 import { Op, Transaction } from 'sequelize';
 import sequelize from '../config/database';
-import { Booking, Service, Staff, Customer } from '../models';
-import { NotFoundError, BadRequestError, ConflictError } from '../utils/errors';
+import { Booking, Service, Staff, Customer, Salon } from '../models';
+import { NotFoundError, BadRequestError, ConflictError, ForbiddenError } from '../utils/errors';
+import { normalizePagination } from '../utils/pagination';
 
 export interface AdminBookingFilterOptions {
   date?: string;
@@ -14,19 +15,19 @@ export interface AdminBookingFilterOptions {
 
 export class AdminBookingService {
   /**
-   * Retrieves all bookings with rich filtering (by date, status, staff, customer) and pagination.
+   * Retrieves all bookings strictly belonging to the admin's salon.
    */
-  public async getAllBookings(options: AdminBookingFilterOptions = {}): Promise<{
+  public async getAllBookings(
+    salonId: number,
+    options: AdminBookingFilterOptions = {}
+  ): Promise<{
     bookings: Booking[];
     total: number;
     page: number;
     totalPages: number;
   }> {
-    const page = Math.max(1, options.page || 1);
-    const limit = Math.max(1, Math.min(100, options.limit || 10));
-    const offset = (page - 1) * limit;
-
-    const where: Record<string, any> = {};
+    const { page, limit, offset } = normalizePagination(options);
+    const where: Record<string, unknown> = { salon_id: salonId };
 
     if (options.date) where.booking_date = options.date;
     if (options.status) where.status = options.status;
@@ -57,10 +58,11 @@ export class AdminBookingService {
   }
 
   /**
-   * Retrieves single booking details by ID.
+   * Retrieves single booking details by ID strictly within the admin's salon.
    */
-  public async getBookingById(id: number): Promise<Booking> {
-    const booking = await Booking.findByPk(id, {
+  public async getBookingById(salonId: number, id: number): Promise<Booking> {
+    const booking = await Booking.findOne({
+      where: { id, salon_id: salonId },
       include: [
         { model: Customer, as: 'customer', attributes: ['id', 'name', 'email', 'phone', 'profile_image'] },
         { model: Service, as: 'service' },
@@ -69,47 +71,46 @@ export class AdminBookingService {
     });
 
     if (!booking) {
-      throw new NotFoundError('Booking record not found');
+      throw new NotFoundError('Booking record not found in your salon');
     }
 
     return booking;
   }
 
   /**
-   * Assigns a staff member to an existing booking with ACID transaction and row locking to prevent schedule overlaps.
+   * Assigns a staff member from the same salon to a booking with row-level locking.
    */
-  public async assignStaff(bookingId: number, staffId: number): Promise<Booking> {
+  public async assignStaff(salonId: number, bookingId: number, staffId: number): Promise<Booking> {
     return sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (t: Transaction) => {
-        // 1. Lock and load booking row
-        const booking = await Booking.findByPk(bookingId, {
+        const booking = await Booking.findOne({
+          where: { id: bookingId, salon_id: salonId },
           transaction: t,
           lock: t.LOCK.UPDATE,
         });
 
         if (!booking) {
-          throw new NotFoundError('Booking record not found');
+          throw new NotFoundError('Booking record not found in your salon');
         }
 
         if (['cancelled', 'rejected', 'completed'].includes(booking.status)) {
           throw new BadRequestError(`Cannot assign staff to a booking with status: ${booking.status}`);
         }
 
-        // 2. Lock and load staff row
         const staff = await Staff.findOne({
-          where: { id: staffId, is_active: true },
+          where: { id: staffId, salon_id: salonId, is_active: true },
           transaction: t,
           lock: t.LOCK.UPDATE,
         });
 
         if (!staff) {
-          throw new NotFoundError('Staff member not found or is currently inactive');
+          throw new NotFoundError('Staff member not found in your salon or is currently inactive');
         }
 
-        // 3. Verify no schedule clash for this staff member
         const clash = await Booking.findOne({
           where: {
+            salon_id: salonId,
             staff_id: staffId,
             booking_date: booking.booking_date,
             id: { [Op.ne]: booking.id },
@@ -145,19 +146,29 @@ export class AdminBookingService {
   }
 
   /**
-   * Accepts a pending booking and optionally assigns a staff technician.
+   * Accepts a pending booking within the admin's salon and optionally assigns a staff technician.
    */
-  public async acceptBooking(bookingId: number, staffId?: number): Promise<Booking> {
+  public async acceptBooking(
+    salonId: number,
+    bookingId: number,
+    staffId?: number
+  ): Promise<Booking> {
+    const salon = await Salon.findByPk(salonId, { attributes: ['id', 'status', 'is_active'] });
+    if (!salon || !salon.isOperational()) {
+      throw new ForbiddenError('Your salon is currently not approved/active to accept bookings');
+    }
+
     return sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (t: Transaction) => {
-        const booking = await Booking.findByPk(bookingId, {
+        const booking = await Booking.findOne({
+          where: { id: bookingId, salon_id: salonId },
           transaction: t,
           lock: t.LOCK.UPDATE,
         });
 
         if (!booking) {
-          throw new NotFoundError('Booking record not found');
+          throw new NotFoundError('Booking record not found in your salon');
         }
 
         if (booking.status === 'accepted') {
@@ -168,21 +179,21 @@ export class AdminBookingService {
           throw new BadRequestError(`Cannot accept a booking that is ${booking.status}`);
         }
 
-        // If staffId provided or already assigned, verify availability
         const targetStaffId = staffId || booking.staff_id;
         if (targetStaffId) {
           const staff = await Staff.findOne({
-            where: { id: targetStaffId, is_active: true },
+            where: { id: targetStaffId, salon_id: salonId, is_active: true },
             transaction: t,
             lock: t.LOCK.UPDATE,
           });
 
           if (!staff) {
-            throw new NotFoundError('Target staff member not found or is inactive');
+            throw new NotFoundError('Target staff member not found in your salon or is inactive');
           }
 
           const clash = await Booking.findOne({
             where: {
+              salon_id: salonId,
               staff_id: targetStaffId,
               booking_date: booking.booking_date,
               id: { [Op.ne]: booking.id },
@@ -222,16 +233,20 @@ export class AdminBookingService {
   }
 
   /**
-   * Rejects a booking with an administrative reason.
+   * Rejects a booking belonging to the admin's salon.
    */
-  public async rejectBooking(bookingId: number, rejectionReason: string): Promise<Booking> {
+  public async rejectBooking(
+    salonId: number,
+    bookingId: number,
+    rejectionReason: string
+  ): Promise<Booking> {
     if (!rejectionReason || !rejectionReason.trim()) {
       throw new BadRequestError('A rejection reason must be provided');
     }
 
-    const booking = await Booking.findByPk(bookingId);
+    const booking = await Booking.findOne({ where: { id: bookingId, salon_id: salonId } });
     if (!booking) {
-      throw new NotFoundError('Booking record not found');
+      throw new NotFoundError('Booking record not found in your salon');
     }
 
     if (['completed', 'cancelled'].includes(booking.status)) {
@@ -246,12 +261,12 @@ export class AdminBookingService {
   }
 
   /**
-   * Marks an accepted booking as completed once service delivery concludes.
+   * Marks an accepted booking in the admin's salon as completed.
    */
-  public async completeBooking(bookingId: number): Promise<Booking> {
-    const booking = await Booking.findByPk(bookingId);
+  public async completeBooking(salonId: number, bookingId: number): Promise<Booking> {
+    const booking = await Booking.findOne({ where: { id: bookingId, salon_id: salonId } });
     if (!booking) {
-      throw new NotFoundError('Booking record not found');
+      throw new NotFoundError('Booking record not found in your salon');
     }
 
     if (booking.status !== 'accepted') {
@@ -266,4 +281,3 @@ export class AdminBookingService {
 }
 
 export default new AdminBookingService();
-

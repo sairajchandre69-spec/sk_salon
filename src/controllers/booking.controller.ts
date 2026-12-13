@@ -10,6 +10,7 @@ export interface CheckSlotsQuery {
 }
 
 export interface CustomerBookingsQuery {
+  salon_id?: number;
   status?: string;
   page?: number;
   limit?: number;

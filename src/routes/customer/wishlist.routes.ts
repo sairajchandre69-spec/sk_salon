@@ -9,9 +9,9 @@ export const customerWishlistRoutes: FastifyPluginAsync = async (fastify: Fastif
   fastify.addHook('preHandler', requireCustomer);
 
   fastify.post('/', { schema: addWishlistSchema }, wishlistController.addWishlist);
+  fastify.get('/', wishlistController.getWishlist);
   fastify.get('/getwhislist', wishlistController.getWishlist);
   fastify.delete('/:serviceId', { schema: wishlistIdParamSchema }, wishlistController.removeWishlist);
 };
 
 export default customerWishlistRoutes;
-

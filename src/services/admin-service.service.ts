@@ -1,7 +1,7 @@
 import { Op } from 'sequelize';
 import { Service } from '../models';
-import { env } from '../config/env';
 import { NotFoundError, BadRequestError } from '../utils/errors';
+import { getLikeOperator, normalizePagination } from '../utils/pagination';
 
 export interface CreateServiceInput {
   service_name: string;
@@ -23,9 +23,9 @@ export interface UpdateServiceInput {
 
 export class AdminServiceService {
   /**
-   * Creates a new service offering in the catalog.
+   * Creates a new service offering scoped to the admin's salon.
    */
-  public async createService(input: CreateServiceInput): Promise<Service> {
+  public async createService(salonId: number, input: CreateServiceInput): Promise<Service> {
     if (input.price < 0) {
       throw new BadRequestError('Service price cannot be negative');
     }
@@ -34,6 +34,7 @@ export class AdminServiceService {
     }
 
     return Service.create({
+      salon_id: salonId,
       service_name: input.service_name.trim(),
       description: input.description.trim(),
       price: input.price,
@@ -44,12 +45,16 @@ export class AdminServiceService {
   }
 
   /**
-   * Updates an existing service offering.
+   * Updates an existing service offering owned by the admin's salon.
    */
-  public async updateService(id: number, input: UpdateServiceInput): Promise<Service> {
-    const service = await Service.findByPk(id);
+  public async updateService(
+    salonId: number,
+    id: number,
+    input: UpdateServiceInput
+  ): Promise<Service> {
+    const service = await Service.findOne({ where: { id, salon_id: salonId } });
     if (!service) {
-      throw new NotFoundError('Service not found');
+      throw new NotFoundError('Service not found in your salon');
     }
 
     if (input.price !== undefined) {
@@ -72,15 +77,14 @@ export class AdminServiceService {
   }
 
   /**
-   * Deactivates or removes a service offering from the catalog.
+   * Deactivates a service offering owned by the admin's salon.
    */
-  public async deleteService(id: number): Promise<{ message: string }> {
-    const service = await Service.findByPk(id);
+  public async deleteService(salonId: number, id: number): Promise<{ message: string }> {
+    const service = await Service.findOne({ where: { id, salon_id: salonId } });
     if (!service) {
-      throw new NotFoundError('Service not found');
+      throw new NotFoundError('Service not found in your salon');
     }
 
-    // Soft toggle to preserve historical booking relations
     service.is_active = false;
     await service.save();
 
@@ -88,19 +92,19 @@ export class AdminServiceService {
   }
 
   /**
-   * Retrieves all services including inactive ones for administrative oversight.
+   * Retrieves all services belonging to the admin's salon.
    */
-  public async getAllServices(options: {
-    search?: string;
-    is_active?: boolean;
-    page?: number;
-    limit?: number;
-  } = {}): Promise<{ services: Service[]; total: number; page: number; totalPages: number }> {
-    const page = Math.max(1, options.page || 1);
-    const limit = Math.max(1, Math.min(100, options.limit || 10));
-    const offset = (page - 1) * limit;
-
-    const where: Record<string, any> = {};
+  public async getAllServices(
+    salonId: number,
+    options: {
+      search?: string;
+      is_active?: boolean;
+      page?: number;
+      limit?: number;
+    } = {}
+  ): Promise<{ services: Service[]; total: number; page: number; totalPages: number }> {
+    const { page, limit, offset } = normalizePagination(options);
+    const where: Record<string | symbol, unknown> = { salon_id: salonId };
 
     if (options.is_active !== undefined) {
       where.is_active = options.is_active;
@@ -108,8 +112,8 @@ export class AdminServiceService {
 
     if (options.search && options.search.trim()) {
       const searchTerm = `%${options.search.trim()}%`;
-      const likeOp = env.DB_DIALECT === 'postgres' ? Op.iLike : Op.like;
-      where[Op.or as unknown as string] = [
+      const likeOp = getLikeOperator();
+      where[Op.or] = [
         { service_name: { [likeOp]: searchTerm } },
         { description: { [likeOp]: searchTerm } },
       ];
@@ -131,16 +135,15 @@ export class AdminServiceService {
   }
 
   /**
-   * Retrieves single service by ID.
+   * Retrieves single service by ID scoped to the admin's salon.
    */
-  public async getServiceById(id: number): Promise<Service> {
-    const service = await Service.findByPk(id);
+  public async getServiceById(salonId: number, id: number): Promise<Service> {
+    const service = await Service.findOne({ where: { id, salon_id: salonId } });
     if (!service) {
-      throw new NotFoundError('Service not found');
+      throw new NotFoundError('Service not found in your salon');
     }
     return service;
   }
 }
 
 export default new AdminServiceService();
-
